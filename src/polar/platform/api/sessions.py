@@ -9,6 +9,8 @@ from typing import Any
 
 from fastapi import APIRouter, HTTPException, Request
 
+from polar.platform.result_store import read_result_json
+
 logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/api")
 
@@ -18,8 +20,7 @@ def _load_session_file(state, session_id: str) -> tuple[dict[str, Any] | None, P
     if path is None:
         return None, None
     try:
-        with path.open("r", encoding="utf-8") as handle:
-            return json.load(handle), path
+        return read_result_json(path), path
     except (OSError, ValueError) as exc:
         logger.warning("Failed to load %s: %s", path, exc)
         return None, path
@@ -91,10 +92,10 @@ async def get_session_trajectory(request: Request, session_id: str) -> dict[str,
         return {"session_id": session_id, "traces": [], "metadata": {}, "status": None}
     return {
         "session_id": session_id,
-        "status": trajectory.get("status"),
+        "status": trajectory.get("status") or (data or {}).get("status"),
         "metadata": trajectory.get("metadata") or {},
         "traces": trajectory.get("traces") or [],
-        "error": trajectory.get("error"),
+        "error": trajectory.get("error") or (data or {}).get("error"),
     }
 
 
