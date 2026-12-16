@@ -125,6 +125,8 @@ class SessionResult(BaseModel):
     status: SessionStatus
     trajectory: Trajectory
     timing: SessionTiming = Field(default_factory=SessionTiming)
+    # Gateway-owned field. A task's free-form metadata cannot set it.
+    stop_reason: str | None = None
     node_id: str | None = None
     error: str | None = None
     metadata: dict[str, object] = Field(default_factory=dict)

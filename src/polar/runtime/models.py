@@ -51,6 +51,8 @@ class ExecResult(BaseModel):
     stdout: str | None = None
     stderr: str | None = None
     return_code: int
+    # Set by the runtime only if its agent deadline fired before the session deadline.
+    agent_horizon_reached: bool = False
 
 
 class RuntimeSpec(BaseModel):

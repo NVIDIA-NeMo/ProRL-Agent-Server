@@ -13,6 +13,7 @@ from __future__ import annotations
 
 from copy import deepcopy
 import logging
+import re
 from typing import Any, TYPE_CHECKING
 
 from slime_bridge._messages import messages_to_text
@@ -35,6 +36,7 @@ def session_result_to_samples(
     trajectory_index: int,
     reward_key: str = "score",
     max_tokens: int | None = None,
+    train_on_agent_horizon: bool = False,
 ) -> list[Any]:
     """Convert one Polar session result into Slime samples — one per trace.
 
@@ -61,6 +63,7 @@ def session_result_to_samples(
             index=trajectory_index,
             reward_key=reward_key,
             max_tokens=max_tokens,
+            train_on_agent_horizon=train_on_agent_horizon,
         )
         if sample is not None:
             samples.append(sample)
@@ -91,6 +94,7 @@ def _build_sample(
     index: int,
     reward_key: str,
     max_tokens: int | None = None,
+    train_on_agent_horizon: bool = False,
 ) -> Any | None:
     prompt_ids = list(trace.prompt_ids)
     response_ids = list(trace.response_ids)
@@ -114,7 +118,7 @@ def _build_sample(
     response_messages = deepcopy(trace.response_messages)
     response_text = messages_to_text(response_messages)
 
-    status = _sample_status(Sample, result, trace)
+    status = _sample_status(Sample, result, trace, train_on_agent_horizon)
     reward_value = _reward_value(trace)
 
     trainable = status not in (Sample.Status.ABORTED, Sample.Status.FAILED)
@@ -249,9 +253,28 @@ def _scheduler_metadata(result: "SessionResult", trace: "Trace | None") -> dict[
     return merged
 
 
-def _sample_status(Sample: Any, result: "SessionResult", trace: "Trace") -> Any:
+def is_agent_horizon(result: "SessionResult") -> bool:
+    """Recognize a gateway deadline, including earlier serialized step timeouts."""
+    if (
+        result.status != "TIMEOUT"
+        or result.trajectory.status != "TIMEOUT"
+        or not result.trajectory.traces
+    ):
+        return False
+    if result.stop_reason is not None:
+        return result.stop_reason == "agent_horizon"
+    # Older gateways emitted exactly this diagnostic. Ignore caller metadata.
+    errors = [s for s in (result.error, result.trajectory.error) if s]
+    return bool(errors) and all(re.fullmatch(r"step [0-9]+ timed out", s) for s in errors)
+
+
+def _sample_status(
+    Sample: Any, result: "SessionResult", trace: "Trace", train_on_agent_horizon: bool = False
+) -> Any:
     trajectory_status = result.trajectory.status
     if trajectory_status == "TIMEOUT" or result.status == "TIMEOUT":
+        if train_on_agent_horizon and is_agent_horizon(result):
+            return Sample.Status.TRUNCATED
         return Sample.Status.ABORTED
     if trajectory_status == "ERROR" or result.status == "ERROR" or result.error or result.trajectory.error:
         return Sample.Status.FAILED
