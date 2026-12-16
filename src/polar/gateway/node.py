@@ -55,6 +55,7 @@ class GatewayNodeManager:
         max_init_workers: int,
         max_run_workers: int,
         max_postrun_workers: int,
+        max_active_sessions: int | None = None,
         storage: SessionStore,
         session_registry: SessionRegistry,
         builders: StrategyRegistry,
@@ -69,6 +70,7 @@ class GatewayNodeManager:
         self.max_init_workers = max_init_workers
         self.max_run_workers = max_run_workers
         self.max_postrun_workers = max_postrun_workers
+        self.max_active_sessions = max_active_sessions
         self.storage = storage
         self.session_registry = session_registry
         self.builders = builders
@@ -80,6 +82,7 @@ class GatewayNodeManager:
             max_init_workers=max_init_workers,
             max_run_workers=max_run_workers,
             max_postrun_workers=max_postrun_workers,
+            max_active_sessions=max_active_sessions,
         )
         self._dispatcher.on_init = self._handle_init
         self._dispatcher.on_run = self._handle_run
@@ -123,6 +126,7 @@ class GatewayNodeManager:
                     max_init_workers=self.max_init_workers,
                     max_run_workers=self.max_run_workers,
                     max_postrun_workers=self.max_postrun_workers,
+                    max_active_sessions=self.max_active_sessions,
                     heartbeat_interval_seconds=self._heartbeat_interval_seconds,
                 ).model_dump(mode="json"),
             )
