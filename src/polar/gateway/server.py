@@ -81,7 +81,10 @@ def configure_server(topology_path: str = "topology.yaml", *, node_id: str | Non
 
 def _build_state(topology: TopologyConfig, node_id: str | None) -> GatewayState:
     node = topology.select_gateway_node(node_id)
-    inference = InferenceClient(node.inference_base_url, get_engine(node.engine))
+    inference = InferenceClient(
+        node.inference_base_url,
+        get_engine(node.engine, import_path=node.inference.import_path),
+    )
     persistence_config = topology.gateway.completion_persistence
     save_dir = topology.rollout.save_dir
     completion_writer = CompletionWriter(
@@ -615,6 +618,7 @@ async def proxy_request(request: Request, path: str):
         return JSONResponse({"error": "Invalid JSON body"}, status_code=400)
 
     headers = {k: v for k, v in request.headers.items()}
+    identity_headers = state.inference.engine.identity_headers(headers, body)
     full_path = request.url.path
     api_type = detect(full_path, headers, body)
     try:
@@ -654,6 +658,7 @@ async def proxy_request(request: Request, path: str):
             openai_request,
             body,
             session_id,
+            identity_headers=identity_headers,
             original_model=original_model,
             session_info=session_info,
         )
@@ -663,6 +668,7 @@ async def proxy_request(request: Request, path: str):
         openai_request,
         body,
         session_id,
+        identity_headers=identity_headers,
         original_model=original_model,
         session_info=session_info,
     )
@@ -675,12 +681,15 @@ async def _handle_non_streaming(
     original_request: dict[str, Any],
     session_id: str,
     *,
+    identity_headers: dict[str, str],
     original_model: str,
     session_info: Any | None,
 ) -> JSONResponse:
     state = get_state()
     try:
-        response = await state.inference.completion(openai_request)
+        response = await state.inference.completion(
+            openai_request, identity_headers=identity_headers
+        )
     except UpstreamError as exc:
         logger.warning("Non-streaming upstream error for session %s: %s", session_id, exc)
         return _upstream_error_response(api_type, exc)
@@ -708,6 +717,7 @@ async def _handle_streaming(
     original_request: dict[str, Any],
     session_id: str,
     *,
+    identity_headers: dict[str, str],
     original_model: str,
     session_info: Any | None,
 ) -> StreamingResponse | JSONResponse:
@@ -715,10 +725,16 @@ async def _handle_streaming(
     non_stream_request = {k: v for k, v in openai_request.items() if k != "stream_options"}
     non_stream_request["stream"] = False
     try:
-        response = await state.inference.completion(non_stream_request)
+        response = await state.inference.completion(
+            non_stream_request, identity_headers=identity_headers
+        )
     except UpstreamError as exc:
         logger.warning("Upstream error for streaming session %s: %s", session_id, exc)
         return _upstream_error_response(api_type, exc)
+
+    for key in ("seed", "temperature"):
+        if key in non_stream_request:
+            openai_request[key] = non_stream_request[key]
 
     state.storage.save_message(
         session_id,

@@ -1,16 +1,7 @@
 """Inference backend strategies for the Polar gateway.
 
-The gateway speaks the OpenAI Chat Completions API to a local inference server.
-Two backends are supported, and they differ only in:
-
-  1. the request params that make them emit the token ids + per-token logprobs
-     Polar needs for training, and
-  2. the exact shape of those fields in the response.
-
-The base implements the canonical contract -- request ``logprobs`` (the one
-training param every backend needs) and a pass-through response. A backend
-overrides only what it does differently, via two hooks: ``prepare_request``
-(extra request params) and ``normalize_response`` (response canonicalization).
+Built-in engines use OpenAI Chat Completions. A trusted custom engine may
+provide its own endpoint, payload, response decoder and identity mapping.
 Everything downstream -- storage, trace builder, transforms, slime adapter --
 then sees one shape. The canonical shape is Polar's training output:
 
@@ -28,6 +19,14 @@ from __future__ import annotations
 from abc import ABC
 from typing import Any
 
+import httpx
+
+from polar._imports import import_subclass
+
+
+class TrainingSignalAlignmentError(ValueError):
+    """Backend data cannot be aligned with the sampled tokens."""
+
 
 class InferenceEngine(ABC):
     """Strategy for one OpenAI-compatible inference backend.
@@ -38,6 +37,25 @@ class InferenceEngine(ABC):
     """
 
     name: str
+    completion_endpoint = "/v1/chat/completions"
+    prepare_in_thread = False
+    identity_header_names: frozenset[str] = frozenset()
+    retry_statuses: frozenset[int] = frozenset()
+
+    def identity_headers(self, headers: dict[str, str], request: dict) -> dict[str, str]:
+        """Map agent identity to explicitly declared upstream headers."""
+        return {}
+
+    def request_metadata(self, prepared: dict) -> dict:
+        """Sampling parameters to record on the original request."""
+        return {}
+
+    def decode_response(self, response: httpx.Response) -> dict:
+        return response.json()
+
+    def attach_request_metadata(self, prepared: dict, response: dict) -> dict:
+        """Associate local per-request context with the decoded response."""
+        return response
 
     def prepare_request(self, request: dict[str, Any]) -> dict[str, Any]:
         """Inject the request params this backend needs to emit training signals.
@@ -196,8 +214,15 @@ _ENGINES: dict[str, type[InferenceEngine]] = {
 }
 
 
-def get_engine(name: str) -> InferenceEngine:
-    """Return the inference engine strategy for ``name`` (``sglang`` | ``vllm``)."""
+def get_engine(name: str, *, import_path: str | None = None) -> InferenceEngine:
+    """Resolve one provider from trusted deployment configuration at startup."""
+    if import_path is not None:
+        external = import_subclass(import_path, InferenceEngine, kind="inference engine")
+        engine = external()
+        endpoint = engine.completion_endpoint
+        if not endpoint.startswith("/") or endpoint.startswith("//") or "\\" in endpoint:
+            raise ValueError("completion_endpoint must be a local URL path")
+        return engine
     try:
         engine_cls = _ENGINES[name]
     except KeyError:

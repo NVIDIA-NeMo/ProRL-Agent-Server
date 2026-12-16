@@ -101,3 +101,19 @@ multi-host deployments set explicit reachable URLs.
 `polar serve_gateway` requires `--node-id` when the topology has more than one
 node, so a gateway process always starts with the right ports, worker limits,
 and inference endpoint.
+
+### External inference engines
+
+A trusted deployment can set `inference.import_path: my_provider:Engine`
+instead of `inference.engine`. The gateway imports one no-argument subclass of
+`polar.gateway.engine.InferenceEngine` on startup. Install the module on the
+gateway. Never populate this field from agent requests.
+
+The provider may set a relative `completion_endpoint` (starting with a slash),
+prepare a payload, decode the HTTP response, attach local context and normalize
+the result. Keep parser state on the prepared request to support concurrency.
+Declare permitted lower-case x- identity headers explicitly. Only seed and
+temperature from `request_metadata` are copied to the recorded request.
+
+By default no request is retried. An engine may opt into selected transient
+HTTP statuses (429, 502, 503, 504), up to three attempts using the same payload.
