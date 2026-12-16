@@ -32,6 +32,7 @@ class PolarSlimeConfig:
     tokenizer_name_or_path: str | None
     add_generation_prompt: bool
     eval_dataset_name: str
+    train_on_agent_horizon: bool = False
 
 
 def resolve_polar_slime_config(args: Any) -> PolarSlimeConfig:
@@ -93,7 +94,11 @@ def resolve_polar_slime_config(args: Any) -> PolarSlimeConfig:
     if not 0.0 <= min_complete_accept_fraction <= 1.0:
         raise ValueError("polar_min_complete_accept_fraction must be between 0 and 1")
 
+    train_on_agent_horizon = getattr(args, "polar_train_on_agent_horizon", False)
+    if not isinstance(train_on_agent_horizon, bool):
+        raise ValueError("polar_train_on_agent_horizon must be a boolean")
     return PolarSlimeConfig(
+        train_on_agent_horizon=train_on_agent_horizon,
         rollout_server_url=str(rollout_server_url).rstrip("/"),
         task_template=task_template,
         task_id_template=str(
