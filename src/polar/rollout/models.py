@@ -7,7 +7,7 @@ import time
 from dataclasses import dataclass, field
 from datetime import datetime
 from enum import StrEnum
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Literal
 
 from pydantic import BaseModel, ConfigDict, Field
 
@@ -68,6 +68,7 @@ class TaskRequest(BaseModel):
     builder: StrategySpec = Field(default_factory=_default_builder_spec)
     evaluator: EvaluatorSpec | None = None
     callback_url: str | None = None
+    result_delivery: Literal["inline", "paths"] = "inline"
     metadata: dict[str, object] = Field(default_factory=dict)
 
 
@@ -135,7 +136,7 @@ class TaskResult(BaseModel):
 
     task_id: str
     status: str  # Task-level status vocabulary: "running" | "completed" | "failed"
-    results: list[SessionResult]
+    results: list[SessionResult] = Field(default_factory=list)
     result_paths: list[str] = Field(default_factory=list)
 
 

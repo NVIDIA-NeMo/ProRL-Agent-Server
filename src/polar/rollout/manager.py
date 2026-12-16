@@ -42,6 +42,11 @@ class _TaskRecord:
     updated_at: float = field(default_factory=time.time)
     results: list[SessionResult] = field(default_factory=list)
     result_paths: list[str] = field(default_factory=list)
+    results_released_to_disk: bool = False
+    mean_reward: float | None = None
+    mean_traces: float | None = None
+    mean_completions: float | None = None
+    rewarded_sessions: int = 0
     session_states: dict[str, str] = field(default_factory=dict)
 
 
@@ -90,6 +95,31 @@ def _mean_completions(results: list[SessionResult]) -> float | None:
     return sum(counts) / len(counts)
 
 
+def _update_record_summary(record: _TaskRecord, result: SessionResult) -> None:
+    """Update compact task statistics without retaining the session result."""
+    completed_before = record.completed_sessions
+    traces = result.trajectory.traces
+    trace_count = len(traces)
+    completion_count = int(
+        result.trajectory.metadata.get("record_count") or trace_count
+    )
+    record.mean_traces = (
+        (record.mean_traces or 0.0) * completed_before + trace_count
+    ) / (completed_before + 1)
+    record.mean_completions = (
+        (record.mean_completions or 0.0) * completed_before + completion_count
+    ) / (completed_before + 1)
+    if traces and traces[-1].reward is not None:
+        try:
+            reward = float(traces[-1].reward)
+        except (TypeError, ValueError):
+            return
+        record.mean_reward = (
+            (record.mean_reward or 0.0) * record.rewarded_sessions + reward
+        ) / (record.rewarded_sessions + 1)
+        record.rewarded_sessions += 1
+
+
 class RolloutManager:
     """Manage the lifecycle of rollout sessions for a single submitted task."""
 
@@ -119,6 +149,8 @@ class RolloutManager:
 
     async def submit_task(self, request: TaskRequest) -> str:
         """Register a task and run it in the background. Returns task_id immediately."""
+        if request.result_delivery == "paths" and self.pipeline.save_dir is None:
+            raise ValueError("path result delivery requires a rollout save directory")
         self._loop = asyncio.get_running_loop()
         with self._lock:
             existing = self._tasks.get(request.task_id)
@@ -148,7 +180,11 @@ class RolloutManager:
         """Execute a task in the background, updating the record on completion."""
         try:
             result = await self._execute_task(request)
-            logger.info("Task %s completed with %d results", request.task_id, len(result.results))
+            logger.info(
+                "Task %s completed with %d durable results",
+                request.task_id,
+                max(len(result.results), len(result.result_paths)),
+            )
         except Exception:
             logger.exception("Background task %s failed", request.task_id)
             self._emit("task.completed", {"task_id": request.task_id, "status": "failed"})
@@ -158,7 +194,7 @@ class RolloutManager:
             {
                 "task_id": request.task_id,
                 "status": result.status,
-                "completed_sessions": len(result.results),
+                "completed_sessions": max(len(result.results), len(result.result_paths)),
             },
         )
         if request.callback_url:
@@ -204,14 +240,20 @@ class RolloutManager:
             for _ in range(request.num_samples)
         ]
 
+        path_delivery = request.result_delivery == "paths"
+
         async def _on_result(result: SessionResult) -> None:
-            result_path = self.pipeline.result_path_for(result.task_id, result.session_id)
+            result_path = self.pipeline.result_path_for(
+                result.task_id, result.session_id, compressed=path_delivery
+            )
             with self._lock:
                 record = self._tasks[request.task_id]
+                _update_record_summary(record, result)
                 record.completed_sessions += 1
                 if result.status in {SessionStatus.ERROR, SessionStatus.TIMEOUT}:
                     record.errored_sessions += 1
-                record.results.append(result)
+                if not path_delivery:
+                    record.results.append(result)
                 record.updated_at = time.time()
                 record.session_states[result.session_id] = str(result.status)
                 if result_path is not None:
@@ -234,7 +276,14 @@ class RolloutManager:
             )
 
         try:
-            results = await self.pipeline.run_batch(sessions, on_result=_on_result)
+            if path_delivery:
+                result_paths = await self.pipeline.run_batch_to_store(
+                    sessions, on_result=_on_result
+                )
+                results: list[SessionResult] = []
+            else:
+                results = await self.pipeline.run_batch(sessions, on_result=_on_result)
+                result_paths = []
         except Exception:
             with self._lock:
                 self._tasks[request.task_id].status = "failed"
@@ -242,11 +291,24 @@ class RolloutManager:
             raise
 
         ordered_results = list(results)
+        ordered_result_paths = list(result_paths) or [
+            path
+            for result in ordered_results
+            if (path := self.pipeline.result_path_for(result.task_id, result.session_id))
+            is not None
+        ]
+        release_to_disk = path_delivery
         with self._lock:
             record = self._tasks[request.task_id]
             record.status = "completed"
-            record.completed_sessions = len(ordered_results)
-            record.results = ordered_results
+            record.completed_sessions = len(sessions)
+            record.results = [] if release_to_disk else ordered_results
+            record.result_paths = ordered_result_paths
+            record.results_released_to_disk = release_to_disk
+            if ordered_results:
+                record.mean_reward = _mean_reward(ordered_results)
+                record.mean_traces = _mean_traces(ordered_results)
+                record.mean_completions = _mean_completions(ordered_results)
             record.updated_at = time.time()
             result_paths = list(record.result_paths)
 
@@ -262,19 +324,32 @@ class RolloutManager:
             record = self._tasks.get(task_id)
             if record is None:
                 return None
-            return TaskStatus(
-                task_id=record.task_id,
-                status=record.status,
-                total_sessions=record.total_sessions,
-                completed_sessions=record.completed_sessions,
-                results=list(record.results),
-                result_paths=list(record.result_paths),
-            )
+            status = record.status
+            total_sessions = record.total_sessions
+            completed_sessions = record.completed_sessions
+            results = list(record.results)
+            result_paths = list(record.result_paths)
+        return TaskStatus(
+            task_id=task_id,
+            status=status,
+            total_sessions=total_sessions,
+            completed_sessions=completed_sessions,
+            results=results,
+            result_paths=result_paths,
+        )
 
     def list_tasks(self) -> list[dict[str, Any]]:
         with self._lock:
             out: list[dict[str, Any]] = []
             for record in self._tasks.values():
+                if record.status == "completed":
+                    mean_reward = record.mean_reward
+                    mean_traces = record.mean_traces
+                    mean_completions = record.mean_completions
+                else:
+                    mean_reward = _mean_reward(record.results)
+                    mean_traces = _mean_traces(record.results)
+                    mean_completions = _mean_completions(record.results)
                 out.append({
                     "task_id": record.task_id,
                     "status": record.status,
@@ -283,9 +358,9 @@ class RolloutManager:
                     "num_samples": record.total_sessions,
                     "completed_sessions": record.completed_sessions,
                     "errored_sessions": record.errored_sessions,
-                    "mean_reward": _mean_reward(record.results),
-                    "mean_traces": _mean_traces(record.results),
-                    "mean_completions": _mean_completions(record.results),
+                    "mean_reward": mean_reward,
+                    "mean_traces": mean_traces,
+                    "mean_completions": mean_completions,
                     "created_at": record.created_at,
                     "updated_at": record.updated_at,
                     "source": "live",
@@ -297,29 +372,36 @@ class RolloutManager:
             record = self._tasks.get(task_id)
             if record is None:
                 return None
-            existing = {r.session_id: r for r in record.results}
-            out: list[dict[str, Any]] = []
-            for session_id, status in record.session_states.items():
-                result = existing.get(session_id)
-                if result is not None:
-                    traces = result.trajectory.traces
-                    reward = traces[-1].reward if traces else None
-                    out.append({
-                        "session_id": result.session_id,
-                        "task_id": result.task_id,
-                        "status": str(result.status),
-                        "node_id": result.node_id,
-                        "reward": reward,
-                        "timing": result.timing.model_dump(),
-                        "error": result.error,
-                    })
-                else:
-                    out.append({
-                        "session_id": session_id,
-                        "task_id": task_id,
-                        "status": status,
-                    })
-            return out
+            results = list(record.results)
+            result_paths = list(record.result_paths)
+            results_released_to_disk = record.results_released_to_disk
+            session_states = dict(record.session_states)
+
+        if results_released_to_disk:
+            results = self.pipeline.load_results(result_paths)
+        existing = {result.session_id: result for result in results}
+        out: list[dict[str, Any]] = []
+        for session_id, status in session_states.items():
+            result = existing.get(session_id)
+            if result is not None:
+                traces = result.trajectory.traces
+                reward = traces[-1].reward if traces else None
+                out.append({
+                    "session_id": result.session_id,
+                    "task_id": result.task_id,
+                    "status": str(result.status),
+                    "node_id": result.node_id,
+                    "reward": reward,
+                    "timing": result.timing.model_dump(),
+                    "error": result.error,
+                })
+            else:
+                out.append({
+                    "session_id": session_id,
+                    "task_id": task_id,
+                    "status": status,
+                })
+        return out
 
     def status(self) -> dict[str, object]:
         with self._lock:

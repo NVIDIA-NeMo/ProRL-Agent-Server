@@ -7,14 +7,18 @@ historical tasks even when the rollout server has been restarted.
 from __future__ import annotations
 
 import asyncio
-import json
 import logging
-import os
 import threading
 import time
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
+
+from polar.platform.result_store import (
+    list_result_paths,
+    read_result_json,
+    session_id_for_path,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -101,11 +105,10 @@ def _trace_reward(session_json: dict[str, Any]) -> float | None:
 
 def _safe_load_json(path: Path) -> dict[str, Any] | None:
     try:
-        with path.open("r", encoding="utf-8") as handle:
-            data = json.load(handle)
+        data = read_result_json(path)
     except FileNotFoundError:
         return None
-    except (OSError, json.JSONDecodeError) as exc:
+    except (OSError, ValueError) as exc:
         logger.debug("Could not parse %s: %s", path, exc)
         return None
     return data if isinstance(data, dict) else None
@@ -166,7 +169,7 @@ def _scan_task_dir(task_dir: Path) -> TaskSummary | None:
     task_id = task_dir.name
     if task_id.startswith("task_"):
         task_id = task_id[len("task_"):]
-    session_files = sorted(task_dir.glob("ses_*.json"))
+    session_files = list_result_paths(task_dir)
     summary = TaskSummary(
         task_id=task_id,
         status="unknown",
@@ -346,7 +349,7 @@ class FsIndex:
         with self._lock:
             for summary in self._tasks.values():
                 for path_str in summary.session_files:
-                    if Path(path_str).stem == f"ses_{session_id}":
+                    if session_id_for_path(Path(path_str)) == session_id:
                         return Path(path_str)
         return None
 
