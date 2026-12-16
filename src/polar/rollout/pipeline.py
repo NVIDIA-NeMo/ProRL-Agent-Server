@@ -166,8 +166,14 @@ class Pipeline:
         if self._client is None:
             raise RuntimeError("pipeline has not been started")
 
+        required_node = session.request.metadata.get("required_gateway_node_id")
+        if required_node is not None and (
+            not isinstance(required_node, str) or not required_node.strip()
+        ):
+            raise ValueError("required_gateway_node_id must be a nonempty string")
         while True:
-            node = self.scheduler.acquire_node()
+            self._remaining_timeout_seconds(session)
+            node = self.scheduler.acquire_node(required_node_id=required_node)
             if node is None:
                 remaining_timeout = self._remaining_timeout_seconds(session)
                 await asyncio.sleep(min(self.dispatch_poll_interval_seconds, remaining_timeout))
@@ -196,13 +202,22 @@ class Pipeline:
                 )
                 response.raise_for_status()
                 return dispatch_request
-            except Exception as exc:
-                if await self._accepted_duplicate_dispatch(
-                    exc, node.gateway_url, session, dispatch_request
-                ):
-                    return dispatch_request
+            except asyncio.CancelledError:
                 self.scheduler.release_reservation(node.node_id)
-                self.scheduler.mark_unhealthy(node.node_id)
+                raise
+            except Exception as exc:
+                capacity_rejected = (
+                    isinstance(exc, httpx.HTTPStatusError)
+                    and exc.response.status_code == 429
+                )
+                if not capacity_rejected:
+                    if await self._accepted_duplicate_dispatch(
+                        exc, node.gateway_url, session, dispatch_request
+                    ):
+                        return dispatch_request
+                self.scheduler.release_reservation(node.node_id)
+                if not capacity_rejected:
+                    self.scheduler.mark_unhealthy(node.node_id)
                 try:
                     remaining_timeout = self._remaining_timeout_seconds(session)
                 except TimeoutError:

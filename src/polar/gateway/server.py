@@ -19,6 +19,7 @@ from polar.config import GatewayNodeConfig, TopologyConfig
 from polar.gateway.completion_writer import CompletionWriter
 from polar.gateway.detection import APIType, detect, extract_model
 from polar.gateway.engine import get_engine
+from polar.gateway.dispatcher import GatewayCapacityError
 from polar.gateway.node import GatewayNodeManager
 from polar.gateway.proxy import (
     InferenceClient,
@@ -104,6 +105,7 @@ def _build_state(topology: TopologyConfig, node_id: str | None) -> GatewayState:
         max_init_workers=node.max_init_workers,
         max_run_workers=node.max_run_workers,
         max_postrun_workers=node.max_postrun_workers,
+        max_active_sessions=node.max_active_sessions,
         storage=storage,
         session_registry=session_registry,
         builders=builder_registry,
@@ -531,6 +533,8 @@ async def create_session(request: Request):
         dispatch_request = SessionDispatchRequest.model_validate(body)
         try:
             await state.node_manager.dispatch(dispatch_request)
+        except GatewayCapacityError as exc:
+            raise HTTPException(status_code=429, detail=str(exc)) from exc
         except ValueError as exc:
             raise HTTPException(status_code=409, detail=str(exc)) from exc
         except Exception as exc:
