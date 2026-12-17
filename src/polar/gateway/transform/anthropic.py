@@ -69,6 +69,12 @@ class AnthropicStreamState:
         events: list[dict[str, Any]] = []
 
         if is_first:
+            # The gateway already has the full response when it synthesizes the stream.
+            # Clients need prompt and cache usage at message_start for context management.
+            initial_usage = AnthropicTransformer()._usage_to_anthropic(
+                chunk.get("usage") or {}
+            )
+            initial_usage["output_tokens"] = 0
             events.append(
                 {
                     "type": "message_start",
@@ -80,7 +86,7 @@ class AnthropicStreamState:
                         "model": self.model,
                         "stop_reason": None,
                         "stop_sequence": None,
-                        "usage": {"input_tokens": 0, "output_tokens": 0},
+                        "usage": initial_usage,
                     },
                 }
             )
