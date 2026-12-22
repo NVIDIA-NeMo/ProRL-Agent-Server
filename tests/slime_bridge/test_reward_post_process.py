@@ -2,6 +2,8 @@ from __future__ import annotations
 
 from types import SimpleNamespace
 
+import pytest
+
 from slime_bridge.reward_post_process import post_process_rewards
 
 
@@ -97,3 +99,23 @@ def test_disabled_normalization_returns_raw_rewards() -> None:
 
     assert raw == [2.0, 5.0]
     assert rewards == [2.0, 5.0]
+
+
+def test_std_normalization_uses_full_group_scale() -> None:
+    samples = [
+        FakeSample(group_id=group_id, reward=reward)
+        for group_id, reward in enumerate([0.0] + [1.0] * 7)
+    ]
+
+    _, rewards = post_process_rewards(
+        _args(grpo_std_normalization=True),
+        samples,
+    )
+
+    # The leave-one-out baseline remains unchanged. The full group's sample
+    # standard deviation is approximately 0.353553, so the failed trajectory
+    # has a bounded advantage instead of -1_000_000.
+    assert rewards[0] == pytest.approx(-2.8284191247688173)
+    assert rewards[1:] == pytest.approx([0.40405987496697404] * 7)
+    assert max(abs(value) for value in rewards) < 3.0
+    assert sum(rewards) == pytest.approx(0.0, abs=1e-12)
