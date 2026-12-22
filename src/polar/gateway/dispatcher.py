@@ -28,6 +28,10 @@ StageTransitionCallback = Callable[["ManagedSession"], None]
 _STOP = object()
 
 
+class GatewayCapacityError(RuntimeError):
+    """Raised when a gateway reaches its configured total-session cap."""
+
+
 class SessionStage(str, Enum):
     INIT = "INIT"
     READY = "READY"
@@ -89,12 +93,16 @@ class SessionDispatcher:
         max_init_workers: int,
         max_run_workers: int,
         max_postrun_workers: int,
+        max_active_sessions: int | None = None,
     ) -> None:
         if max_init_workers < 1 or max_run_workers < 1 or max_postrun_workers < 1:
             raise ValueError("all stage worker counts must be at least 1")
         self.max_init_workers = max_init_workers
         self.max_run_workers = max_run_workers
         self.max_postrun_workers = max_postrun_workers
+        if max_active_sessions is not None and max_active_sessions < 1:
+            raise ValueError("max_active_sessions must be positive")
+        self.max_active_sessions = max_active_sessions
         self.on_init: StageCallback | None = None
         self.on_run: StageCallback | None = None
         self.on_postrun: StageCallback | None = None
@@ -142,6 +150,14 @@ class SessionDispatcher:
         async with self._lock:
             if managed.session_id in self._sessions:
                 raise ValueError(f"session {managed.session_id} is already enqueued")
+            if (
+                self.max_active_sessions is not None
+                and len(self._sessions) >= self.max_active_sessions
+            ):
+                raise GatewayCapacityError(
+                    "gateway active-session cap reached: "
+                    f"{len(self._sessions)}/{self.max_active_sessions}"
+                )
             self._sessions[managed.session_id] = managed
         await self._init_queue.put(managed.session_id)
 

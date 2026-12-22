@@ -20,6 +20,7 @@ class GatewayNode:
     max_init_workers: int
     max_run_workers: int
     max_postrun_workers: int
+    max_active_sessions: int | None
     healthy: bool
     last_heartbeat: datetime
     heartbeat_interval_seconds: int
@@ -36,6 +37,18 @@ class GatewayNode:
         """Ready buffer tracks run capacity one-for-one."""
         return self.max_run_workers
 
+    @property
+    def admission_limit(self) -> int:
+        """Maximum sessions that can occupy all gateway stages."""
+        if self.max_active_sessions is not None:
+            return self.max_active_sessions
+        return (
+            self.max_init_workers
+            + self.ready_buffer_target
+            + self.max_run_workers
+            + self.max_postrun_workers
+        )
+
     def to_model(self) -> GatewayNodeInfo:
         return GatewayNodeInfo(
             node_id=self.node_id,
@@ -43,6 +56,7 @@ class GatewayNode:
             max_init_workers=self.max_init_workers,
             max_run_workers=self.max_run_workers,
             max_postrun_workers=self.max_postrun_workers,
+            max_active_sessions=self.max_active_sessions,
             metrics=self.metrics.model_copy(),
             dispatch_reservations=self.dispatch_reservations,
             healthy=self.healthy,
@@ -74,6 +88,11 @@ class NodeScheduler:
                 max_init_workers=max(1, int(node.get("max_init_workers", 4))),
                 max_run_workers=max_run_workers,
                 max_postrun_workers=max(1, int(node.get("max_postrun_workers", 4))),
+                max_active_sessions=(
+                    None
+                    if node.get("max_active_sessions") is None
+                    else max(1, int(node["max_active_sessions"]))
+                ),
                 healthy=False,
                 last_heartbeat=_utcnow(),
                 heartbeat_interval_seconds=max(1, int(node.get("heartbeat_interval_seconds", 30))),
@@ -91,6 +110,7 @@ class NodeScheduler:
                 max_init_workers=request.max_init_workers,
                 max_run_workers=request.max_run_workers,
                 max_postrun_workers=request.max_postrun_workers,
+                max_active_sessions=request.max_active_sessions,
                 metrics=metrics,
                 dispatch_reservations=0,
                 healthy=True,
@@ -111,13 +131,16 @@ class NodeScheduler:
             self._maybe_remove_drained_locked(node_id, node)
             return snapshot
 
-    def acquire_node(self) -> GatewayNodeInfo | None:
+    def acquire_node(self, required_node_id: str | None = None) -> GatewayNodeInfo | None:
         with self._lock:
             self._refresh_health_locked()
             candidates = [
                 node
                 for node in self._nodes.values()
-                if node.healthy and not node.draining and self._can_accept_session(node)
+                if node.healthy
+                and not node.draining
+                and self._can_accept_session(node)
+                and (required_node_id is None or node.node_id == required_node_id)
             ]
             if not candidates:
                 return None
@@ -207,13 +230,7 @@ class NodeScheduler:
             + node.dispatch_reservations
         ) / node.max_init_workers
         ready_gap = max(0, node.ready_buffer_target - node.metrics.ready_depth)
-        admission_limit = (
-            node.max_init_workers
-            + node.ready_buffer_target
-            + node.max_run_workers
-            + node.max_postrun_workers
-        )
-        total_pressure = node.total_sessions / admission_limit
+        total_pressure = node.total_sessions / node.admission_limit
         return (
             run_pressure,
             postrun_pressure,
@@ -225,13 +242,7 @@ class NodeScheduler:
 
     @staticmethod
     def _can_accept_session(node: GatewayNode) -> bool:
-        admission_limit = (
-            node.max_init_workers
-            + node.ready_buffer_target
-            + node.max_run_workers
-            + node.max_postrun_workers
-        )
-        if node.total_sessions >= admission_limit:
+        if node.total_sessions >= node.admission_limit:
             return False
         postrun_backlog = node.metrics.postrun_inflight + node.metrics.postrun_queue_depth
         return postrun_backlog < (node.max_postrun_workers * 2)
