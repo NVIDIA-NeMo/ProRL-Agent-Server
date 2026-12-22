@@ -158,6 +158,7 @@ class NodeRegistrationRequest(BaseModel):
     max_init_workers: int = Field(ge=1)
     max_run_workers: int = Field(ge=1)
     max_postrun_workers: int = Field(ge=1)
+    max_active_sessions: int | None = Field(default=None, ge=1)
     heartbeat_interval_seconds: int = Field(default=30, ge=1)
 
 
@@ -197,6 +198,7 @@ class GatewayNodeInfo(BaseModel):
     max_init_workers: int
     max_run_workers: int
     max_postrun_workers: int
+    max_active_sessions: int | None = None
     metrics: NodeStageMetrics = Field(default_factory=NodeStageMetrics)
     dispatch_reservations: int = Field(default=0, ge=0)
     healthy: bool

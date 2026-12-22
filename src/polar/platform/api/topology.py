@@ -22,6 +22,7 @@ def _node_view(node) -> dict[str, Any]:
         "max_init_workers": node.max_init_workers,
         "max_run_workers": node.max_run_workers,
         "max_postrun_workers": node.max_postrun_workers,
+        "max_active_sessions": node.max_active_sessions,
     }
 
 

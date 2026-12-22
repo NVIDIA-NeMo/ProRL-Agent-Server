@@ -69,6 +69,10 @@ def post_process_rewards(
             key: sum(traj_valid_rewards[key]) / len(traj_valid_rewards[key])
             for key in valid_keys
         }
+        # Keep the leave-one-trajectory-out baseline, but use one stable scale
+        # for the full prompt group. Scaling by only the other trajectories
+        # explodes when those rewards are identical (for example, 0/1/1/.../1).
+        group_scale = _group_scale(list(traj_mean.values())) if std_norm else 1.0
 
         for key in keys:
             if key not in traj_mean:
@@ -79,11 +83,10 @@ def post_process_rewards(
                 if other_key != key
             ]
             baseline = sum(other_means) / len(other_means) if other_means else 0.0
-            scale = _loo_scale(other_means) if std_norm else 1.0
             for sample_index in traj_sample_indices[key]:
                 normalized_by_sample[sample_index] = (
                     raw_rewards[sample_index] - baseline
-                ) / scale
+                ) / group_scale
 
     return raw_rewards, normalized_by_sample
 
@@ -105,10 +108,10 @@ def _key_value(value: Any, default: Any) -> Any:
         return str(value)
 
 
-def _loo_scale(other_means: list[float]) -> float:
-    if len(other_means) <= 1:
+def _group_scale(trajectory_means: list[float]) -> float:
+    if len(trajectory_means) <= 1:
         return 1.0
-    return statistics.stdev(other_means) + 1e-6
+    return statistics.stdev(trajectory_means) + 1e-6
 
 
 def _has_trainable_tokens(sample: Any) -> bool:

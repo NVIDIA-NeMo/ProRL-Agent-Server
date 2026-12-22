@@ -117,3 +117,15 @@ temperature from `request_metadata` are copied to the recorded request.
 
 By default no request is retried. An engine may opt into selected transient
 HTTP statuses (429, 502, 503, 504), up to three attempts using the same payload.
+
+### Gateway admission
+
+Set a positive `gateway.nodes[].max_active_sessions` to cap all stages together,
+including initialization, ready sessions and cleanup. Omitting the cap preserves
+the worker-based admission calculation. The scheduler counts reservations and
+the gateway checks its own live sessions atomically. HTTP 429 signals capacity
+pressure and leaves the node eligible for subsequent dispatches.
+
+An optional task metadata field `required_gateway_node_id` pins dispatch to a
+single registered node. If it is unavailable, dispatch waits within the session
+deadline. Omit the field to use normal load balancing.
