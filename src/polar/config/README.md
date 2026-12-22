@@ -107,7 +107,8 @@ and inference endpoint.
 A trusted deployment can set `inference.import_path: my_provider:Engine`
 instead of `inference.engine`. The gateway imports one no-argument subclass of
 `polar.gateway.engine.InferenceEngine` on startup. Install the module on the
-gateway. Never populate this field from agent requests.
+gateway. Never populate this field from agent requests. Set `name` on the
+class to label it in generation status; the default is `external`.
 
 The provider may set a relative `completion_endpoint` (starting with a slash),
 prepare a payload, decode the HTTP response, attach local context and normalize

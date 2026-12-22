@@ -36,7 +36,7 @@ class InferenceEngine(ABC):
     unchanged. A backend overrides only what it does differently.
     """
 
-    name: str
+    name: str = "external"
     completion_endpoint = "/v1/chat/completions"
     prepare_in_thread = False
     identity_header_names: frozenset[str] = frozenset()

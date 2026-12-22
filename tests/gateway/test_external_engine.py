@@ -92,3 +92,11 @@ async def test_error_releases_generation_slot(status, attempts):
         with pytest.raises(KeyError):
             await provider.completion({})
         assert provider._inflight_generations == 0
+
+
+@pytest.mark.asyncio
+async def test_pause_and_resume_with_unnamed_provider():
+    provider = InferenceClient("http://example", Provider())
+    status = await provider.pause_generation()
+    assert (status["paused"], status["engine"]) == (True, "external")
+    assert (await provider.resume_generation())["paused"] is False
