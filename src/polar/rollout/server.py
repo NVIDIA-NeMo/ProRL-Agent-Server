@@ -120,7 +120,7 @@ async def submit_task_async(request: TaskRequest):
     return {"task_id": task_id, "status": "running"}
 
 
-@app.get("/rollout/task/{task_id}", response_model=TaskStatus)
+@app.get("/rollout/task/{task_id:path}", response_model=TaskStatus)
 async def get_task(task_id: str):
     task = get_state().manager.get_task(task_id)
     if task is None:
@@ -193,7 +193,7 @@ async def list_tasks(
     return {"tasks": tasks[:limit]}
 
 
-@app.get("/tasks/{task_id}/sessions")
+@app.get("/tasks/{task_id:path}/sessions")
 async def list_task_sessions(task_id: str):
     """Per-session summaries for a task currently in memory."""
     state = get_state()

@@ -151,6 +151,7 @@ class RolloutManager:
         """Register a task and run it in the background. Returns task_id immediately."""
         if request.result_delivery == "paths" and self.pipeline.save_dir is None:
             raise ValueError("path result delivery requires a rollout save directory")
+        self.pipeline.result_path_for(request.task_id, "session")  # reject bad ids before running
         self._loop = asyncio.get_running_loop()
         with self._lock:
             existing = self._tasks.get(request.task_id)
@@ -342,14 +343,6 @@ class RolloutManager:
         with self._lock:
             out: list[dict[str, Any]] = []
             for record in self._tasks.values():
-                if record.status == "completed":
-                    mean_reward = record.mean_reward
-                    mean_traces = record.mean_traces
-                    mean_completions = record.mean_completions
-                else:
-                    mean_reward = _mean_reward(record.results)
-                    mean_traces = _mean_traces(record.results)
-                    mean_completions = _mean_completions(record.results)
                 out.append({
                     "task_id": record.task_id,
                     "status": record.status,
@@ -358,9 +351,9 @@ class RolloutManager:
                     "num_samples": record.total_sessions,
                     "completed_sessions": record.completed_sessions,
                     "errored_sessions": record.errored_sessions,
-                    "mean_reward": mean_reward,
-                    "mean_traces": mean_traces,
-                    "mean_completions": mean_completions,
+                    "mean_reward": record.mean_reward,
+                    "mean_traces": record.mean_traces,
+                    "mean_completions": record.mean_completions,
                     "created_at": record.created_at,
                     "updated_at": record.updated_at,
                     "source": "live",

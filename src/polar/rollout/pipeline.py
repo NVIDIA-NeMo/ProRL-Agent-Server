@@ -501,8 +501,8 @@ class Pipeline:
         for label, value in (("task_id", task_id), ("session_id", session_id)):
             if (
                 not value
-                or value in {".", ".."}
-                or "/" in value
+                or {".", ".."} & set(value.split("/"))
+                or (label == "session_id" and "/" in value)
                 or "\\" in value
                 or "\x00" in value
             ):
