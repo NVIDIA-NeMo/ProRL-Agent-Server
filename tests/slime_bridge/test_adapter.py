@@ -180,3 +180,52 @@ def test_session_result_to_samples_requires_logprobs_for_trainable_tokens(monkey
             group_index=1,
             trajectory_index=2,
         )
+
+
+@pytest.mark.parametrize("reason,error,enabled,expected", [
+    ("agent_horizon", "step 0 timed out", True, "truncated"),
+    ("agent_horizon", "step 0 timed out", False, "aborted"),
+    ("session_timeout", "step 0 timed out", True, "aborted"),
+    ("runtime_timeout", "step 0 timed out", True, "aborted"),
+    ("evaluation_timeout", "eval timed out", True, "aborted"),
+    (None, "step 12 timed out", True, "truncated"),
+    (None, "upstream request timed out", True, "aborted"),
+    (None, "step 12 timed out during init", True, "aborted"),
+])
+def test_deadline_policy_round_trip(monkeypatch, reason, error, enabled, expected):
+    monkeypatch.setattr(adapter, "_load_sample_type", lambda: FakeSample)
+    trace = Trace(prompt_ids=[1], response_ids=[2, 3], loss_mask=[1, 0],
+                  response_logprobs=[-0.2, 0.0], reward=0.5)
+    result = _session_result(trace=trace, status=SessionStatus.TIMEOUT)
+    result.error = result.trajectory.error = error
+    result.stop_reason = reason
+    result.metadata["stop_reason"] = "agent_horizon"
+    result = SessionResult.model_validate_json(result.model_dump_json())
+    sample, = session_result_to_samples(
+        result, 2, trajectory_index=3, train_on_agent_horizon=enabled
+    )
+    assert sample.status.value == expected
+    assert sample.loss_mask == ([1, 0] if expected == "truncated" else [0, 0])
+    assert result.status == SessionStatus.TIMEOUT
+    assert not adapter.is_agent_horizon(_session_result(traces=[], status=SessionStatus.TIMEOUT))
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("horizon", [True, False])
+async def test_gateway_distinguishes_runtime_deadline(tmp_path, horizon):
+    from types import SimpleNamespace
+    from polar.gateway.node import GatewayNodeManager
+    from polar.runtime.models import ExecInput, ExecResult
+
+    class Runtime:
+        async def exec(self, *args, **kwargs):
+            return ExecResult(return_code=-1, agent_horizon_reached=horizon)
+
+    manager = GatewayNodeManager.__new__(GatewayNodeManager)
+    managed = SimpleNamespace(session_dir=tmp_path, cancel_requested=False,
+                              execution_deadline=float("inf"))
+    result = await manager._run_exec_inputs(
+        Runtime(), [ExecInput(command="run")], {}, managed
+    )
+    assert result.status == "timeout"
+    assert result.metadata["stop_reason"] == ("agent_horizon" if horizon else "runtime_timeout")

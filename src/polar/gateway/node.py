@@ -389,7 +389,12 @@ class GatewayNodeManager:
                     status="timeout",
                     return_code=-1,
                     error=f"step {i} timed out",
-                    metadata=self._step_metadata(log_dir, i, managed),
+                    metadata={
+                        **self._step_metadata(log_dir, i, managed),
+                        "stop_reason": (
+                            "agent_horizon" if result.agent_horizon_reached else "runtime_timeout"
+                        ),
+                    },
                 )
             if result.return_code != 0:
                 return AgentRunResult(
@@ -616,7 +621,14 @@ class GatewayNodeManager:
             managed.timer.mark("eval", "finished")
 
         error = trajectory.error or error
+        stop_reason = None
+        if trajectory.status == "TIMEOUT":
+            stop_reason = (
+                agent_result.metadata.get("stop_reason", "session_timeout")
+                if agent_result.status == "timeout" else "evaluation_timeout"
+            )
         return SessionResult(
+            stop_reason=stop_reason,
             session_id=request.session_id,
             task_id=request.task_id,
             status=trajectory.status,

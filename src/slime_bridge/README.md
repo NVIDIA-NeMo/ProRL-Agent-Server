@@ -70,3 +70,12 @@ SGLang-native prompt/output token ids and token-level logprobs in Slime's
 OpenAI-compatible adapter response, so Polar does not retokenize trajectories
 locally. The Slime training environment provides the heavy dependencies
 (e.g. `torch`); Polar does not add them.
+
+### Retaining completed traces at an agent deadline
+
+Set `polar_train_on_agent_horizon: true` in the trainer configuration to
+keep existing masks and scores on a timed-out attempt with usable traces.
+It defaults to false. A runtime must mark `ExecResult.agent_horizon_reached`
+only for its agent-specific deadline. The gateway records the cause on
+`SessionResult.stop_reason` without changing the evaluation status. Older
+records with no cause use the exact `step N timed out` diagnostic.

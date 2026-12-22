@@ -235,6 +235,7 @@ def _convert_task_result_to_samples(
                 session_result,
                 group_index,
                 trajectory_index=traj_idx,
+                train_on_agent_horizon=config.train_on_agent_horizon,
                 reward_key=config.reward_key,
                 max_tokens=max_tokens,
             )
