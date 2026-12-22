@@ -144,3 +144,16 @@ Our development goal for **Polar** is low-intrusion and neutral, finding the low
   year={2026}
 }
 ```
+
+### Shared rollout storage
+
+Set `result_delivery` to `paths` in a task request when both the rollout server
+and the client mount the same absolute save directory. The default is `inline`.
+Path mode persists each session as compressed JSON and returns ordered
+`result_paths`. Polling and callbacks share the same result format.
+
+Use `await polar.rollout.client.submit_and_wait(client, base_url, payload,
+allowed_root=save_dir)` with an async HTTPX client, or pass a callback result
+to `load_task_result(task, allowed_root=save_dir, expected_sessions=n)`.
+Slime users can set `polar_result_path_allowed_prefix` to that directory.
+Only allow a directory controlled by the rollout service.

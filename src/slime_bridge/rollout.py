@@ -28,6 +28,7 @@ import httpx
 import uvicorn
 from fastapi import FastAPI, Request
 
+from polar.rollout.client import load_task_result, submit_and_wait
 from polar.rollout.models import TaskResult, TaskStatus
 from slime_bridge._messages import prompt_to_instruction_text
 from slime_bridge.adapter import RolloutLogprobError, session_result_to_samples
@@ -163,37 +164,8 @@ async def _submit_and_wait_for_task(
     *,
     poll_interval: float = _POLL_INTERVAL,
 ) -> TaskResult:
-    """Submit one task via the async endpoint and poll until terminal."""
-    resp = await client.post(
-        f"{base_url}/rollout/task/submit",
-        json=payload,
-        headers={"Content-Type": "application/json"},
-    )
-    resp.raise_for_status()
-    task_id = resp.json()["task_id"]
-
-    while True:
-        await asyncio.sleep(poll_interval)
-        try:
-            status_resp = await client.get(f"{base_url}/rollout/task/{task_id}")
-            status_resp.raise_for_status()
-        except (
-            httpx.HTTPStatusError,
-            httpx.TimeoutException,
-            httpx.TransportError,
-        ) as exc:
-            logger.warning("Polling Polar task %s failed; continuing: %s", task_id, exc)
-            continue
-        status = TaskStatus.model_validate(status_resp.json())
-        if status.status in ("completed", "failed"):
-            break
-
-    return TaskResult(
-        task_id=task_id,
-        status=status.status,
-        results=status.results,
-        result_paths=status.result_paths,
-    )
+    """Preserve the existing URL-based helper for Slime clients."""
+    return await submit_and_wait(client, base_url, payload, poll_interval=poll_interval)
 
 
 def _resolve_max_tokens(args: Any) -> int | None:
@@ -822,7 +794,13 @@ class AsyncPolarRolloutWorker:
                 headers={"Content-Type": "application/json"},
             )
             resp.raise_for_status()
-            return await self._await_task_result(client, task_id, event)
+            task = await self._await_task_result(client, task_id, event)
+            if task.task_id != task_id:
+                raise PolarRolloutSchedulerError("callback task_id mismatch")
+            return await asyncio.to_thread(
+                load_task_result, task, allowed_root=self.config.result_path_allowed_prefix,
+                expected_sessions=int(payload.get("num_samples", 1)),
+            )
         finally:
             self._task_events.pop(task_id, None)
             self._task_results.pop(task_id, None)
@@ -957,7 +935,10 @@ async def _submit_eval_groups(
                 policy_version=rollout_id,
                 rollout_step=rollout_id,
             )
-            return await _submit_and_wait_for_task(client, config.rollout_server_url, payload)
+            return await submit_and_wait(
+                client, config.rollout_server_url, payload,
+                allowed_root=config.result_path_allowed_prefix, poll_interval=_POLL_INTERVAL,
+            )
 
     async with httpx.AsyncClient(timeout=timeout) as client:
         task_results = await asyncio.gather(
