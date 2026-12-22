@@ -97,6 +97,7 @@ class Trace(BaseModel):
     tools: list[dict[str, Any]] | None = None
     finish_reason: str | None = None
     response_logprobs: list[float] | None = None
+    engine_data: dict[str, Any] = Field(default_factory=dict)
     reward: float | None = None
     metadata: dict[str, Any] = Field(default_factory=dict)
 

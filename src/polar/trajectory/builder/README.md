@@ -40,3 +40,11 @@ keep their real logprobs; `prefix_merging` fills interstitial positions with
 end-of-turn token (auto-detected, or set explicitly with the builder's
 `end_of_turn_token_id` config). Training bridges expect trainable tokens to have
 matching logprob data.
+
+## Engine data
+
+`Trace.engine_data` carries the backend's `nvext.engine_data` (weight version,
+routed experts, ...). `per_request` stores it as is. `prefix_merging` stores
+`{"completions": [...]}`, one entry per merged completion in chain order, since
+calls in one chain may come from different weight versions. An entry is `{}` when
+that call had none.

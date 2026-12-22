@@ -345,3 +345,23 @@ def test_prefix_merging_drops_logprobs_when_trainable_token_is_missing_logprob()
     assert trace.response_ids == [10, 11, _EOT, 50, 51, 20, 21, _EOT]
     assert trace.loss_mask == [1, 1, 1, 0, 0, 1, 1, 1]
     assert trace.response_logprobs is None
+
+
+def test_prefix_merging_keeps_engine_data_per_completion() -> None:
+    def build(*engine_data: dict | None) -> dict:
+        chain = _two_turn_chain(_vllm_record)
+        for record, data in zip(chain, engine_data):
+            if data is not None:
+                record.response["nvext"] = {"engine_data": data}
+        trajectory = asyncio.run(
+            PrefixMergingBuilder(end_of_turn_token_id=_EOT).build(
+                CompletionSession(session_id="s", completions=chain)
+            )
+        )
+        assert len(trajectory.traces) == 1
+        return trajectory.traces[0].engine_data
+
+    v3, v4 = {"weight_version": "3"}, {"weight_version": "4"}
+    assert build(v3, v4) == {"completions": [v3, v4]}
+    assert build(None, v4) == {"completions": [{}, v4]}
+    assert build(None, None) == {}

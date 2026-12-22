@@ -161,6 +161,7 @@ class PrefixMergingBuilder(BaseTrajectoryBuilder):
 
         self._append_response_tokens(first_trace, stream_ids, response_slots, loss_mask)
         response_messages.extend(deepcopy(m) for m in first_trace.response_messages)
+        engine_data = [first_trace.engine_data]
         msg_acc += len(first_trace.response_messages)
         kept = 1
 
@@ -213,6 +214,7 @@ class PrefixMergingBuilder(BaseTrajectoryBuilder):
 
             self._append_response_tokens(Ci_trace, stream_ids, response_slots, loss_mask)
             response_messages.extend(deepcopy(m) for m in Ci_trace.response_messages)
+            engine_data.append(Ci_trace.engine_data)
             msg_acc += len(Ci_trace.response_messages)
 
             prev_prompt_ids = Ci_prompt_ids
@@ -238,6 +240,7 @@ class PrefixMergingBuilder(BaseTrajectoryBuilder):
             tools=deepcopy(first_trace.tools),
             finish_reason=last_kept_trace.finish_reason,
             response_logprobs=response_logprobs,
+            engine_data={"completions": engine_data} if any(engine_data) else {},
             metadata=self._chain_metadata(chain[:kept]),
         )
 

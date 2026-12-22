@@ -82,14 +82,15 @@ def _paired_tokens_from_sglang_meta(
 def _extract_response_tokens(
     response: dict[str, Any],
     choice: dict[str, Any],
-) -> tuple[list[int], list[float] | None]:
-    """Extract response ids and logprobs without mixing unaligned sources."""
+) -> tuple[list[int], list[float] | None, list[int]]:
+    """Extract aligned response ids, logprobs, and their training mask."""
     token_ids = choice.get("token_ids", response.get("token_ids"))
     response_ids = _coerce_int_list(token_ids)
     paired_candidates = (
         _paired_tokens_from_logprobs_content(choice),
         _paired_tokens_from_sglang_meta(choice),
     )
+    finish_reason = choice.get("finish_reason")
 
     if response_ids is not None:
         for paired in paired_candidates:
@@ -97,14 +98,28 @@ def _extract_response_tokens(
                 continue
             paired_ids, paired_logprobs = paired
             if paired_ids == response_ids:
-                return response_ids, paired_logprobs
-        return response_ids, None
+                return response_ids, paired_logprobs, [1] * len(response_ids)
+            if (
+                finish_reason in {"stop", "tool_calls", "stop_sequence"}
+                and len(response_ids) == len(paired_ids) + 1
+                and response_ids[:-1] == paired_ids
+            ):
+                # SGLang may retain the terminal EOT token in token_ids while
+                # omitting its sampled logprob. Preserve it for exact token and
+                # routed-expert alignment, but mask that unavailable policy term.
+                return (
+                    response_ids,
+                    paired_logprobs + [0.0],
+                    [1] * len(paired_ids) + [0],
+                )
+        return response_ids, None, [1] * len(response_ids)
 
     for paired in paired_candidates:
         if paired is not None:
-            return paired
+            paired_ids, paired_logprobs = paired
+            return paired_ids, paired_logprobs, [1] * len(paired_ids)
 
-    return [], None
+    return [], None, []
 
 
 def _extract_prompt_messages(request: dict[str, Any]) -> list[dict[str, Any]]:
@@ -120,6 +135,14 @@ def _extract_tools(request: dict[str, Any]) -> list[dict[str, Any]] | None:
         return None
     extracted = [deepcopy(tool) for tool in tools if isinstance(tool, dict)]
     return extracted or None
+
+
+def _extract_engine_data(response: dict[str, Any]) -> dict[str, Any]:
+    nvext = response.get("nvext")
+    if not isinstance(nvext, dict):
+        return {}
+    engine_data = nvext.get("engine_data")
+    return deepcopy(engine_data) if isinstance(engine_data, dict) else {}
 
 
 def build_trace_from_completion(completion: CompletionRecord) -> Trace:
@@ -141,16 +164,19 @@ def build_trace_from_completion(completion: CompletionRecord) -> Trace:
     response_message = first_choice.get("message")
     finish_reason = first_choice.get("finish_reason")
 
-    response_ids, response_logprobs = _extract_response_tokens(response, first_choice)
+    response_ids, response_logprobs, loss_mask = _extract_response_tokens(
+        response, first_choice
+    )
 
     return Trace(
         prompt_ids=list(prompt_ids) if isinstance(prompt_ids, list) else [],
         response_ids=response_ids,
-        loss_mask=[1] * len(response_ids),
+        loss_mask=loss_mask,
         prompt_messages=_extract_prompt_messages(request),
         response_messages=[deepcopy(response_message)] if isinstance(response_message, dict) else [],
         tools=_extract_tools(request),
         finish_reason=str(finish_reason) if finish_reason is not None else None,
         response_logprobs=response_logprobs,
+        engine_data=_extract_engine_data(response),
         metadata=deepcopy(completion.metadata),
     )
