@@ -334,6 +334,47 @@ def test_anthropic_response_preserves_cached_usage_tokens() -> None:
     }
 
 
+def test_anthropic_stream_reports_cached_prompt_usage_at_message_start() -> None:
+    transformer = AnthropicTransformer()
+    state = transformer.create_stream_state({})
+    usage = {
+        "prompt_tokens": 224_823,
+        "prompt_tokens_details": {"cached_tokens": 224_768},
+        "completion_tokens": 15_980,
+    }
+    events = state.process_chunk(
+        {"usage": usage, "choices": [{"delta": {"content": "ok"}, "finish_reason": "stop"}]},
+        is_first=True,
+    )
+    assert events[0]["type"] == "message_start"
+    assert events[0]["message"]["usage"] == {
+        "input_tokens": 55,
+        "cache_read_input_tokens": 224_768,
+        "output_tokens": 0,
+    }
+    state.process_chunk({"usage": {"completion_tokens": 0}, "choices": []})
+    final = next(event for event in state.finalize() if event["type"] == "message_delta")
+    assert final["usage"]["output_tokens"] == 15_980
+
+
+def test_anthropic_stream_reports_uncached_prompt_usage() -> None:
+    transformer = AnthropicTransformer()
+    events = transformer.transform_stream_chunk(
+        {"usage": {"prompt_tokens": 37, "completion_tokens": 2}, "choices": []},
+        {},
+        is_first=True,
+    )
+    assert events[0]["message"]["usage"] == {"input_tokens": 37, "output_tokens": 0}
+
+
+def test_anthropic_stream_accepts_missing_initial_usage() -> None:
+    transformer = AnthropicTransformer()
+    for chunk in ({"choices": []}, {"choices": [], "usage": None}):
+        state = transformer.create_stream_state({})
+        events = state.process_chunk(chunk, is_first=True)
+        assert events[0]["message"]["usage"] == {"input_tokens": 0, "output_tokens": 0}
+
+
 def test_anthropic_response_skips_empty_openai_content_with_tool_call() -> None:
     transformer = AnthropicTransformer()
 
