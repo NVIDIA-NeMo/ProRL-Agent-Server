@@ -34,9 +34,9 @@ reward onto the traces and sends the result back.
 - `CompletionSession`: every record from one run; it auto-sorts records by
   timestamp so builders see them in order.
 - `Trace`: `prompt_ids`, `response_ids`, `loss_mask`, `prompt_messages`,
-  `response_messages`, `tools`, `finish_reason`, `response_logprobs`, `reward`,
-  `metadata`. (`loss_mask`, when present, matches `response_ids` length and holds
-  only 0/1.)
+  `response_messages`, `tools`, `finish_reason`, `response_logprobs`,
+  `engine_data`, `reward`, `metadata`. (`loss_mask`, when present, matches
+  `response_ids` length and holds only 0/1.)
 - `Trajectory`: `status` (one of `COMPLETED` / `TIMEOUT` / `ERROR`), `traces`
   (zero or more), `metadata`, `error`.
 
