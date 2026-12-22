@@ -20,7 +20,19 @@ class _StrictModel(BaseModel):
 
 
 class _InferenceConfig(_StrictModel):
-    engine: Literal["sglang", "vllm"] = "sglang"
+    engine: Literal["sglang", "vllm"] | None = None
+    import_path: str | None = None
+
+    @model_validator(mode="before")
+    @classmethod
+    def _one_provider(cls, data: Any) -> Any:
+        if isinstance(data, dict) and data.get("import_path") is not None:
+            if data.get("engine") is not None:
+                raise ValueError("configure either engine or import_path")
+            if not isinstance(data["import_path"], str) or not data["import_path"].strip():
+                raise ValueError("inference.import_path must be a nonempty module:Class")
+        return data
+
     base_url: str = "http://127.0.0.1:8000"
 
     @field_validator("base_url")
@@ -75,7 +87,7 @@ class GatewayNodeConfig(_StrictModel):
 
     @property
     def engine(self) -> str:
-        return self.inference.engine
+        return self.inference.engine or "sglang"
 
 
 class _CompletionPersistenceConfig(_StrictModel):

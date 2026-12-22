@@ -8,13 +8,14 @@ here is backend-agnostic.
 from __future__ import annotations
 
 import asyncio
+from copy import deepcopy
 import json
 import logging
 from typing import Any
 
 import httpx
 
-from polar.gateway.engine import InferenceEngine
+from polar.gateway.engine import InferenceEngine, TrainingSignalAlignmentError
 
 logger = logging.getLogger(__name__)
 
@@ -111,29 +112,54 @@ class InferenceClient:
             return UpstreamTimeoutError("Upstream request timed out")
         return UpstreamTransportError(f"Upstream request failed: {exc}")
 
-    async def completion(self, request: dict[str, Any]) -> dict[str, Any]:
-        """Non-streaming chat completion. Returns the full JSON response."""
+    async def completion(
+        self, request: dict[str, Any], *, identity_headers: dict[str, str] | None = None
+    ) -> dict[str, Any]:
+        """Prepare once per logical call, including any provider-selected seed."""
         await self._acquire_generation_slot()
-        client = await self._get_client()
-        from copy import deepcopy
-
-        request_copy = deepcopy(request)
-        request_copy.pop("stream", None)
-        request_copy["stream"] = False
-        request_copy = self.engine.prepare_request(request_copy)
         try:
-            resp = await client.post(
-                "/v1/chat/completions",
-                json=request_copy,
-                headers={"Content-Type": "application/json"},
-            )
+            client = await self._get_client()
+            body = deepcopy(request)
+            body["stream"] = False
+            if self.engine.prepare_in_thread:
+                prepared = await asyncio.to_thread(self.engine.prepare_request, body)
+            else:
+                prepared = self.engine.prepare_request(body)
+            metadata = self.engine.request_metadata(prepared)
+            for key in ("seed", "temperature"):
+                if key in metadata:
+                    request[key] = metadata[key]
+            headers = {"Content-Type": "application/json"}
+            for key, value in (identity_headers or {}).items():
+                name = key.lower()
+                if name in self.engine.identity_header_names and name.startswith("x-"):
+                    headers[name] = value
+
+            async with asyncio.timeout(self._LIVENESS_TIMEOUT_SECONDS):
+                for attempt in range(3):
+                    response = await client.post(
+                        self.engine.completion_endpoint, json=prepared, headers=headers
+                    )
+                    if (
+                        response.status_code not in {429, 502, 503, 504}
+                        or response.status_code not in self.engine.retry_statuses
+                        or attempt == 2
+                    ):
+                        break
+                    await response.aclose()
+                    await asyncio.sleep(0.1 * 2**attempt)
+                await self._raise_for_status(response)
+                payload = self.engine.decode_response(response)
+                payload = self.engine.attach_request_metadata(prepared, payload)
+                return self.engine.normalize_response(payload)
         except httpx.RequestError as exc:
             raise self._translate_transport_error(exc) from exc
+        except TimeoutError as exc:
+            raise UpstreamTimeoutError("generation timed out") from exc
+        except (TrainingSignalAlignmentError, json.JSONDecodeError) as exc:
+            raise UpstreamTransportError("invalid generation response") from exc
         finally:
             await self._release_generation_slot()
-
-        await self._raise_for_status(resp)
-        return self.engine.normalize_response(resp.json())
 
     async def _acquire_generation_slot(self) -> None:
         async with self._generation_condition:
