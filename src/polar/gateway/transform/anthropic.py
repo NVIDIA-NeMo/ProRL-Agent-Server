@@ -502,7 +502,6 @@ class AnthropicTransformer(BaseTransformer):
             c for c in content if isinstance(c, dict) and c.get("type") == "tool_result"
         ]
         tool_uses = [c for c in content if isinstance(c, dict) and c.get("type") == "tool_use"]
-        text_blocks = [c for c in content if isinstance(c, dict) and c.get("type") == "text"]
 
         messages = []
 
@@ -567,10 +566,16 @@ class AnthropicTransformer(BaseTransformer):
                 if image_parts:
                     messages.append({"role": "user", "content": image_parts})
 
-            # Any extra user text should come after the tool results.
-            text_parts = [b.get("text", "") for b in text_blocks if b.get("text")]
-            if text_parts:
-                messages.append({"role": "user", "content": "\n".join(text_parts)})
+            # Any other user content should come after the tool results.
+            user_content = anthropic_content_to_openai_chat(
+                [
+                    c
+                    for c in content
+                    if isinstance(c, dict) and c.get("type") != "tool_result" and c.get("text") != ""
+                ]
+            )
+            if user_content:
+                messages.append({"role": "user", "content": user_content})
             return messages if messages else None
 
         # Regular content blocks — keep images when present.

@@ -218,6 +218,42 @@ def test_anthropic_request_maps_multi_turn_reasoning_and_parallel_tools() -> Non
     ]
 
 
+def test_anthropic_request_keeps_image_next_to_tool_result() -> None:
+    transformed = AnthropicTransformer().transform_request(
+        {
+            "messages": [
+                {
+                    "role": "user",
+                    "content": [
+                        {"type": "tool_result", "tool_use_id": "toolu-1", "content": "done"},
+                        {"type": "text", "text": ""},
+                        {"type": "text", "text": "Compare with this."},
+                        {
+                            "type": "image",
+                            "source": {
+                                "type": "base64",
+                                "media_type": "image/png",
+                                "data": IMAGE_B64,
+                            },
+                        },
+                    ],
+                }
+            ]
+        }
+    )
+
+    assert transformed["messages"] == [
+        {"role": "tool", "tool_call_id": "toolu-1", "content": "done"},
+        {
+            "role": "user",
+            "content": [
+                {"type": "text", "text": "Compare with this."},
+                {"type": "image_url", "image_url": {"url": IMAGE_URL}},
+            ],
+        },
+    ]
+
+
 def test_anthropic_tool_choice_variants_map_to_openai() -> None:
     transformer = AnthropicTransformer()
     base_body = {
