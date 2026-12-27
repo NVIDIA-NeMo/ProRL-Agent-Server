@@ -321,6 +321,42 @@ def test_google_request_maps_multi_turn_reasoning_and_parallel_tools() -> None:
     ]
 
 
+def test_google_request_puts_function_response_before_other_user_parts() -> None:
+    transformed = GoogleTransformer().transform_request(
+        {
+            "contents": [
+                {
+                    "role": "model",
+                    "parts": [{"functionCall": {"id": "call-1", "name": "read_image", "args": {}}}],
+                },
+                {
+                    "role": "user",
+                    "parts": [
+                        {
+                            "functionResponse": {
+                                "id": "call-1",
+                                "name": "read_image",
+                                "response": {"output": "ok"},
+                            }
+                        },
+                        {"inlineData": {"mimeType": "image/png", "data": IMAGE_B64}},
+                    ],
+                },
+            ]
+        }
+    )
+
+    assert [message["role"] for message in transformed["messages"]] == [
+        "assistant",
+        "tool",
+        "user",
+    ]
+    assert transformed["messages"][1]["tool_call_id"] == "call-1"
+    assert transformed["messages"][2]["content"] == [
+        {"type": "image_url", "image_url": {"url": IMAGE_URL}}
+    ]
+
+
 def test_google_response_maps_openai_content_tools_finish_and_usage_back() -> None:
     transformer = GoogleTransformer()
 
